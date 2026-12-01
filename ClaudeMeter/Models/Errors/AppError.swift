@@ -16,6 +16,9 @@ enum AppError: LocalizedError {
     case apiResponseInvalid
     case organizationNotFound
     case cacheCorrupted
+    case claudeCodeNotSignedIn
+    case claudeCodeSignInNeedsRefresh
+    case claudeCodeKeychainAccessDenied
 
     var errorDescription: String? {
         switch self {
@@ -33,15 +36,22 @@ enum AppError: LocalizedError {
             return "No organizations found for this account."
         case .cacheCorrupted:
             return "Cached data is corrupted. Fetching fresh data..."
+        case .claudeCodeNotSignedIn:
+            return "Claude Code isn't signed in on this Mac. Sign in to Claude Code, or switch the usage source in Settings."
+        case .claudeCodeSignInNeedsRefresh:
+            return "Claude Code's sign-in needs refreshing. Open Claude Code, then retry."
+        case .claudeCodeKeychainAccessDenied:
+            return "ClaudeMeter wasn't allowed to read the Claude Code sign-in from the Keychain."
         }
     }
 
     /// Whether error is recoverable without user action
     var isRecoverable: Bool {
         switch self {
-        case .networkError, .cacheCorrupted, .apiResponseInvalid:
+        case .networkError, .cacheCorrupted, .apiResponseInvalid, .claudeCodeSignInNeedsRefresh:
             return true
-        case .noSessionKey, .sessionKeyInvalid, .organizationNotFound, .keychainError:
+        case .noSessionKey, .sessionKeyInvalid, .organizationNotFound, .keychainError,
+             .claudeCodeNotSignedIn, .claudeCodeKeychainAccessDenied:
             return false
         }
     }

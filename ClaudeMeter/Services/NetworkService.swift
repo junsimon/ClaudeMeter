@@ -19,6 +19,11 @@ actor NetworkService: NetworkServiceProtocol {
         self.session = URLSession(configuration: configuration)
     }
 
+    private static let userAgent: String = {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        return "ClaudeMeter/\(version)"
+    }()
+
     /// Whether a failed response is a Cloudflare bot challenge rather than an answer from Claude.ai.
     ///
     /// Cloudflare marks challenges with `cf-mitigated: challenge`; older edges only serve the
@@ -40,7 +45,7 @@ actor NetworkService: NetworkServiceProtocol {
     func request<T: Decodable>(
         _ endpoint: String,
         method: HTTPMethod = .get,
-        sessionKey: String
+        authorization: RequestAuthorization
     ) async throws -> T {
         // Validate HTTPS
         guard endpoint.hasPrefix("https://") else {
@@ -54,15 +59,24 @@ actor NetworkService: NetworkServiceProtocol {
         var request = URLRequest(url: url)
         request.httpMethod = method.rawValue
 
-        // Set proper headers to avoid Cloudflare bot detection
-        request.setValue("sessionKey=\(sessionKey)", forHTTPHeaderField: "Cookie")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://claude.ai", forHTTPHeaderField: "Referer")
-        request.setValue("claude.ai", forHTTPHeaderField: "Origin")
-        request.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
-        request.setValue("cors", forHTTPHeaderField: "Sec-Fetch-Mode")
-        request.setValue("empty", forHTTPHeaderField: "Sec-Fetch-Dest")
+
+        switch authorization {
+        case .sessionKey(let sessionKey):
+            // claude.ai web API expects browser-like requests
+            request.setValue("sessionKey=\(sessionKey)", forHTTPHeaderField: "Cookie")
+            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+            request.setValue("https://claude.ai", forHTTPHeaderField: "Referer")
+            request.setValue("claude.ai", forHTTPHeaderField: "Origin")
+            request.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
+            request.setValue("cors", forHTTPHeaderField: "Sec-Fetch-Mode")
+            request.setValue("empty", forHTTPHeaderField: "Sec-Fetch-Dest")
+        case .claudeCodeToken(let token):
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(Constants.ClaudeCode.oauthBetaHeader, forHTTPHeaderField: "anthropic-beta")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        }
 
         let (data, response) = try await session.data(for: request)
 

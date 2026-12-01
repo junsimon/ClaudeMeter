@@ -34,6 +34,24 @@ struct UsageLimitResponse: Codable {
     }
 }
 
+extension UsageLimitResponse {
+    /// Accepts `resets_at` as an ISO8601 string or as seconds since the epoch.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        utilization = try container.decodeIfPresent(Double.self, forKey: .utilization)
+
+        if let text = try? container.decodeIfPresent(String.self, forKey: .resetsAt) {
+            resetsAt = text
+        } else if let seconds = try? container.decodeIfPresent(Double.self, forKey: .resetsAt) {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            resetsAt = formatter.string(from: Date(timeIntervalSince1970: seconds))
+        } else {
+            resetsAt = nil
+        }
+    }
+}
+
 /// Mapping error for API response conversion
 enum MappingError: LocalizedError {
     case invalidDateFormat

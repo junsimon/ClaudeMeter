@@ -15,6 +15,7 @@ actor UsageService: UsageServiceProtocol {
     private let cacheRepository: CacheRepositoryProtocol
     private let keychainRepository: KeychainRepositoryProtocol
     private let settingsRepository: SettingsRepositoryProtocol
+    private let claudeCodeCredentialsRepository: ClaudeCodeCredentialsRepositoryProtocol
 
     private let maxRetries = Constants.Network.maxRetries
     private let baseURL = "https://claude.ai/api"
@@ -23,16 +24,30 @@ actor UsageService: UsageServiceProtocol {
         networkService: NetworkServiceProtocol,
         cacheRepository: CacheRepositoryProtocol,
         keychainRepository: KeychainRepositoryProtocol,
-        settingsRepository: SettingsRepositoryProtocol
+        settingsRepository: SettingsRepositoryProtocol,
+        claudeCodeCredentialsRepository: ClaudeCodeCredentialsRepositoryProtocol = ClaudeCodeCredentialsRepository()
     ) {
         self.networkService = networkService
         self.cacheRepository = cacheRepository
         self.keychainRepository = keychainRepository
         self.settingsRepository = settingsRepository
+        self.claudeCodeCredentialsRepository = claudeCodeCredentialsRepository
     }
 
     /// Fetch usage data with cache integration and exponential backoff retry
     func fetchUsage(forceRefresh: Bool = false) async throws -> UsageData {
+        let settings = await settingsRepository.load()
+        switch settings.usageSource {
+        case .claudeAI:
+            return try await fetchClaudeAIUsage(forceRefresh: forceRefresh, settings: settings)
+        case .claudeCode:
+            return try await fetchClaudeCodeUsage(forceRefresh: forceRefresh)
+        }
+    }
+
+    // MARK: - Usage sources
+
+    private func fetchClaudeAIUsage(forceRefresh: Bool, settings: AppSettings) async throws -> UsageData {
         let sessionKeyString: String
         do {
             sessionKeyString = try await keychainRepository.retrieve(account: "default")
@@ -44,18 +59,11 @@ actor UsageService: UsageServiceProtocol {
 
         let sessionKey = try SessionKey(sessionKeyString)
 
-        // Clear cache if force refresh is requested
-        if forceRefresh {
-            await cacheRepository.invalidate()
-        }
-
-        // Check cache first (will be empty if force refresh)
-        if let cachedData = await cacheRepository.get() {
+        if let cachedData = await cachedUsage(forceRefresh: forceRefresh) {
             return cachedData
         }
 
         // Get organization ID
-        let settings = await settingsRepository.load()
         let organizationId: UUID
 
         if let cachedOrgId = settings.cachedOrganizationId {
@@ -72,15 +80,62 @@ actor UsageService: UsageServiceProtocol {
             organizationId = uuid
         }
 
-        // Fetch usage data with retry logic
+        return try await fetchWithRetry(
+            endpoint: "\(baseURL)/organizations/\(organizationId)/usage",
+            authorization: .sessionKey(sessionKey.value),
+            authenticationError: .sessionKeyInvalid
+        )
+    }
+
+    private func fetchClaudeCodeUsage(forceRefresh: Bool) async throws -> UsageData {
+        let credentials: ClaudeCodeCredentials
+        do {
+            credentials = try await claudeCodeCredentialsRepository.load()
+        } catch ClaudeCodeCredentialsError.accessDenied(let status) {
+            Self.logger.error("Keychain refused access to Claude Code sign-in (status \(status))")
+            throw AppError.claudeCodeKeychainAccessDenied
+        } catch {
+            throw AppError.claudeCodeNotSignedIn
+        }
+
+        if let cachedData = await cachedUsage(forceRefresh: forceRefresh) {
+            return cachedData
+        }
+
+        // ClaudeMeter never refreshes the token itself (that would sign Claude Code out);
+        // Claude Code refreshes it the next time it runs.
+        guard !credentials.isExpired() else {
+            throw AppError.claudeCodeSignInNeedsRefresh
+        }
+
+        return try await fetchWithRetry(
+            endpoint: Constants.ClaudeCode.usageURL,
+            authorization: .claudeCodeToken(credentials.accessToken),
+            authenticationError: .claudeCodeSignInNeedsRefresh
+        )
+    }
+
+    private func cachedUsage(forceRefresh: Bool) async -> UsageData? {
+        if forceRefresh {
+            await cacheRepository.invalidate()
+            return nil
+        }
+        return await cacheRepository.get()
+    }
+
+    private func fetchWithRetry(
+        endpoint: String,
+        authorization: RequestAuthorization,
+        authenticationError: AppError
+    ) async throws -> UsageData {
         var lastError: Error?
 
         for attempt in 0..<maxRetries {
             do {
                 let response: UsageAPIResponse = try await networkService.request(
-                    "\(baseURL)/organizations/\(organizationId)/usage",
+                    endpoint,
                     method: .get,
-                    sessionKey: sessionKey.value
+                    authorization: authorization
                 )
 
                 let usageData = try response.toDomain()
@@ -102,8 +157,8 @@ actor UsageService: UsageServiceProtocol {
                 let delay = pow(Constants.Network.rateLimitBackoffBase, Double(attempt))
                 try await Task.sleep(for: .seconds(delay))
             } catch NetworkError.authenticationFailed {
-                Self.logger.error("Authentication failed - session key invalid")
-                throw AppError.sessionKeyInvalid
+                Self.logger.error("Authentication failed for \(endpoint)")
+                throw authenticationError
             } catch let error as URLError where error.code == .timedOut ||
                                                error.code == .cannotConnectToHost ||
                                                error.code == .networkConnectionLost ||
@@ -128,6 +183,8 @@ actor UsageService: UsageServiceProtocol {
         Self.logger.error("All retries failed, no cached data available")
         throw AppError.networkError(lastError as? NetworkError ?? .networkUnavailable)
     }
+
+    // MARK: - Organizations
 
     /// Fetch list of organizations for the user
     func fetchOrganizations() async throws -> [Organization] {
