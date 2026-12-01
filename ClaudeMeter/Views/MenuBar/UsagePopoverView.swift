@@ -117,6 +117,18 @@ struct UsagePopoverView: View {
                     }
                     .padding()
                 }
+            } else if appModel.errorMessage != nil && !appModel.isRefreshing {
+                // Failed state: nothing to show and no request in flight
+                VStack(spacing: 12) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.largeTitle)
+                        .foregroundColor(.secondary)
+                    Text("Usage data unavailable")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
             } else {
                 // Loading state
                 VStack(spacing: 16) {

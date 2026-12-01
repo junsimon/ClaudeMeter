@@ -13,6 +13,8 @@ enum NetworkError: LocalizedError {
     case invalidResponse
     case authenticationFailed
     case rateLimitExceeded
+    /// Cloudflare answered with a bot challenge instead of forwarding the request to Claude.ai
+    case blockedByCloudflare
     case httpError(statusCode: Int)
     case decodingFailed(underlyingError: Error)
     case networkUnavailable
@@ -27,6 +29,8 @@ enum NetworkError: LocalizedError {
             return "Session key is invalid or expired"
         case .rateLimitExceeded:
             return "Rate limit exceeded. Please wait before retrying."
+        case .blockedByCloudflare:
+            return "Claude.ai is blocking automated requests (Cloudflare check). Usage can't be loaded right now."
         case .httpError(let code):
             return "Server error (status \(code))"
         case .decodingFailed:

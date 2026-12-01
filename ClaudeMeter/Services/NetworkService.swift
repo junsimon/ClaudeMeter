@@ -19,6 +19,23 @@ actor NetworkService: NetworkServiceProtocol {
         self.session = URLSession(configuration: configuration)
     }
 
+    /// Whether a failed response is a Cloudflare bot challenge rather than an answer from Claude.ai.
+    ///
+    /// Cloudflare marks challenges with `cf-mitigated: challenge`; older edges only serve the
+    /// "Just a moment..." interstitial page, so the HTML body is checked as a fallback.
+    static func isCloudflareChallenge(response: HTTPURLResponse, body: Data) -> Bool {
+        guard response.statusCode == 403 || response.statusCode == 503 else {
+            return false
+        }
+        if let mitigated = response.value(forHTTPHeaderField: "cf-mitigated"),
+           mitigated.lowercased() == "challenge" {
+            return true
+        }
+        let isCloudflareServer = response.value(forHTTPHeaderField: "Server")?.lowercased() == "cloudflare"
+        let bodyText = String(decoding: body.prefix(4096), as: UTF8.self)
+        return isCloudflareServer && bodyText.contains("<title>Just a moment...</title>")
+    }
+
     /// Perform a generic HTTP request
     func request<T: Decodable>(
         _ endpoint: String,
@@ -58,6 +75,9 @@ actor NetworkService: NetworkServiceProtocol {
             let responseBody = String(data: data, encoding: .utf8) ?? "<unable to decode>"
             Self.logger.error("HTTP \(httpResponse.statusCode) from \(endpoint): \(responseBody)")
 
+            if Self.isCloudflareChallenge(response: httpResponse, body: data) {
+                throw NetworkError.blockedByCloudflare
+            }
             if httpResponse.statusCode == 401 {
                 throw NetworkError.authenticationFailed
             }
