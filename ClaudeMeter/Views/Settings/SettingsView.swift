@@ -59,7 +59,10 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                sessionKeySection
+                usageSourceSection
+                if appModel.settings.usageSource == .claudeAI {
+                    sessionKeySection
+                }
                 refreshIntervalSection
                 sonnetUsageSection
                 iconStyleSection
@@ -67,6 +70,42 @@ struct SettingsView: View {
             }
         }
         .padding(24)
+    }
+
+    // MARK: - Usage Source Section
+
+    private var usageSourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Usage Source")
+                    .font(.subheadline)
+
+                Spacer()
+
+                Picker("Usage Source", selection: $appModel.settings.usageSource) {
+                    ForEach(UsageSource.allCases, id: \.self) { source in
+                        Text(source.displayName).tag(source)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+
+            Text(usageSourceDescription)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var usageSourceDescription: String {
+        switch appModel.settings.usageSource {
+        case .claudeCode:
+            return "Reads usage with the Claude Code sign-in on this Mac. ClaudeMeter only reads it; open Claude Code if it asks you to refresh the sign-in."
+        case .claudeAI:
+            return "Reads usage from claude.ai with a browser session key. claude.ai may block these requests."
+        }
     }
 
     // MARK: - Claude Session Section

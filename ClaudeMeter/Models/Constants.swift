@@ -30,6 +30,15 @@ enum Constants {
         static let rateLimitBackoffBase: Double = 3.0
     }
 
+    /// Claude Code usage source
+    enum ClaudeCode {
+        /// Usage endpoint Claude Code's own `/usage` command reads
+        static let usageURL = "https://api.anthropic.com/api/oauth/usage"
+
+        /// Beta header required for OAuth-authenticated Anthropic API calls
+        static let oauthBetaHeader = "oauth-2025-04-20"
+    }
+
     /// Refresh intervals (in seconds)
     enum Refresh {
         /// Minimum refresh interval

@@ -13,6 +13,7 @@ actor NetworkServiceStub: NetworkServiceProtocol {
     private let error: Error?
     private(set) var requestCount: Int = 0
     private(set) var lastEndpoint: String?
+    private(set) var lastAuthorization: RequestAuthorization?
 
     init(responseData: Data, error: Error? = nil) {
         self.responseData = responseData
@@ -22,10 +23,11 @@ actor NetworkServiceStub: NetworkServiceProtocol {
     func request<T: Decodable>(
         _ endpoint: String,
         method: HTTPMethod,
-        sessionKey: String
+        authorization: RequestAuthorization
     ) async throws -> T {
         requestCount += 1
         lastEndpoint = endpoint
+        lastAuthorization = authorization
 
         if let error {
             throw error

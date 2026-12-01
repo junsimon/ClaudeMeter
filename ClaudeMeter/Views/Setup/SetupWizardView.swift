@@ -147,11 +147,24 @@ struct SetupWizardView: View {
                 .disabled(!isFormatValid || isBusy)
                 .accessibilityLabel(isValidating ? "Validating session key" : "Continue with manual setup")
                 .accessibilityHint("Validates your session key and completes setup")
+
+                Button(action: {
+                    Task {
+                        await useClaudeCodeSignIn()
+                    }
+                }) {
+                    Text("Use Claude Code Sign-in")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isBusy)
+                .accessibilityHint("Reads usage with the Claude Code sign-in on this Mac instead of a browser session key")
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 32)
         }
-        .frame(width: 370, height: 460)
+        .frame(width: 370, height: 510)
         .background(Color(nsColor: .windowBackgroundColor))
     }
     // MARK: - Validation
@@ -164,6 +177,13 @@ struct SetupWizardView: View {
         let trimmed = sessionKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = SessionKey.extractSessionKeyValue(from: trimmed) else { return false }
         return value.hasPrefix("sk-ant-") && value.count > 10
+    }
+
+    @MainActor
+    private func useClaudeCodeSignIn() async {
+        errorMessage = nil
+        offersFullDiskAccessSettings = false
+        await appModel.useClaudeCodeSignIn()
     }
 
     @MainActor

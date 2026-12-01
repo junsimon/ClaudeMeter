@@ -74,7 +74,7 @@ final class AppModel {
         settings = await settingsRepository.load()
         hasLoadedSettings = true
 
-        isSetupComplete = await keychainRepository.exists(account: "default")
+        isSetupComplete = await hasConfiguredUsageSource()
         isReady = true
 
         if isSetupComplete {
@@ -155,6 +155,14 @@ final class AppModel {
         return true
     }
 
+    /// Switches to reading usage with the Claude Code sign-in on this Mac.
+    func useClaudeCodeSignIn() async {
+        settings.isFirstLaunch = false
+        settings.usageSource = .claudeCode
+        // The save task also applies the source change and fetches fresh usage.
+        await settingsSaveTask?.value
+    }
+
     func importAndSaveSessionKey() async throws -> ImportedSessionKey {
         let imported = try await sessionKeyImportService.importSessionKey()
         let isValid = try await validateAndSaveSessionKey(imported.value)
@@ -169,6 +177,9 @@ final class AppModel {
     func clearSessionKey() async throws {
         try await keychainRepository.delete(account: "default")
         settings.cachedOrganizationId = nil
+
+        // The Claude Code source doesn't use the session key, so it keeps working.
+        guard settings.usageSource == .claudeAI else { return }
         settings.isFirstLaunch = true
         isSetupComplete = false
         usageData = nil
@@ -201,13 +212,40 @@ final class AppModel {
 
     private func scheduleSettingsSave(previous: AppSettings) {
         settingsSaveTask?.cancel()
+        let hasUsageSourceChanged = previous.usageSource != settings.usageSource
         settingsSaveTask = Task {
             try? await settingsRepository.save(settings)
+            // UsageService reads the source from the repository, so apply it only once saved.
+            if hasUsageSourceChanged {
+                await applyUsageSourceChange()
+            }
         }
 
         if previous.refreshInterval != settings.refreshInterval {
             startRefreshLoop()
         }
+    }
+
+    private func hasConfiguredUsageSource() async -> Bool {
+        switch settings.usageSource {
+        case .claudeCode:
+            return true
+        case .claudeAI:
+            return await keychainRepository.exists(account: "default")
+        }
+    }
+
+    private func applyUsageSourceChange() async {
+        isSetupComplete = await hasConfiguredUsageSource()
+        usageData = nil
+        errorMessage = nil
+
+        guard isSetupComplete else {
+            refreshTask?.cancel()
+            return
+        }
+        await refreshUsage(forceRefresh: true)
+        startRefreshLoop()
     }
 
     private func startRefreshLoop() {
