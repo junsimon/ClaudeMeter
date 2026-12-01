@@ -105,6 +105,16 @@ struct UsagePopoverView: View {
                             windowDuration: Constants.Pacing.weeklyWindow
                         )
 
+                        // Per-model weekly limits (reported by the Claude Code sign-in source)
+                        ForEach(modelLimits(in: usageData)) { modelLimit in
+                            UsageCardView(
+                                title: "Weekly \(modelLimit.displayName)",
+                                usageLimit: modelLimit.usage,
+                                icon: "cpu",
+                                windowDuration: Constants.Pacing.weeklyWindow
+                            )
+                        }
+
                         // Sonnet usage card (conditional rendering)
                         if appModel.settings.isSonnetUsageShown, let sonnetUsage = usageData.sonnetUsage {
                             UsageCardView(
@@ -176,5 +186,13 @@ struct UsagePopoverView: View {
         }
         NSApp.activate(ignoringOtherApps: true)
         openSettings()
+    }
+
+    /// Model limits to show; a "Sonnet" entry is skipped while the dedicated Sonnet card is visible.
+    private func modelLimits(in usageData: UsageData) -> [ModelUsageLimit] {
+        let isSonnetCardShown = appModel.settings.isSonnetUsageShown && usageData.sonnetUsage != nil
+        return (usageData.modelLimits ?? []).filter { limit in
+            !(isSonnetCardShown && limit.displayName.caseInsensitiveCompare("Sonnet") == .orderedSame)
+        }
     }
 }

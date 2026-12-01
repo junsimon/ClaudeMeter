@@ -59,6 +59,124 @@ final class ClaudeCodeUsageSourceTests: XCTestCase {
         XCTAssertEqual(usage.weeklyUsage.utilization, 40)
     }
 
+    // MARK: - Per-model weekly limits
+
+    func test_usageResponse_decodesModelScopedWeeklyLimits() throws {
+        let data = Data("""
+        {
+          "five_hour": {"utilization": 12.0, "resets_at": "2026-01-01T05:00:00Z"},
+          "seven_day": {"utilization": 40.0, "resets_at": "2026-01-08T00:00:00Z"},
+          "limits": [
+            {"kind": "weekly_scoped", "percent": 3, "resets_at": 1767225600,
+             "scope": {"model": {"display_name": "Fable 5"}}},
+            {"kind": "weekly_scoped", "percent": 55.5, "resets_at": "2026-01-08T00:00:00.000Z",
+             "scope": {"model": {"display_name": "Opus"}}},
+            {"kind": "something_new", "percent": 99, "scope": {"model": {"display_name": "Ignored"}}},
+            {"kind": "weekly_scoped", "percent": 10},
+            {"kind": "weekly_scoped", "scope": {"model": {"display_name": "NoPercent"}}},
+            {"kind": "weekly_scoped", "percent": 10, "scope": {"model": {"display_name": "   "}}},
+            "garbage",
+            {"kind": "weekly_scoped", "percent": 5, "resets_at": "not a date",
+             "scope": {"model": {"display_name": "BadDate"}}}
+          ],
+          "seven_day_opus": {"utilization": 80, "resets_at": "2026-01-08T00:00:00Z"}
+        }
+        """.utf8)
+
+        let usage = try JSONDecoder().decode(UsageAPIResponse.self, from: data).toDomain()
+
+        XCTAssertEqual(usage.weeklyUsage.utilization, 40)
+        let limits = try XCTUnwrap(usage.modelLimits)
+        // seven_day_opus is not added again because `limits` already reports Opus.
+        XCTAssertEqual(limits.map(\.displayName), ["Fable 5", "Opus"])
+        XCTAssertEqual(limits[0].usage.utilization, 3)
+        XCTAssertEqual(limits[0].usage.resetAt, Date(timeIntervalSince1970: 1_767_225_600))
+        XCTAssertEqual(limits[1].usage.utilization, 55.5)
+        XCTAssertEqual(limits[1].usage.resetAt, ISO8601DateFormatter().date(from: "2026-01-08T00:00:00Z"))
+    }
+
+    func test_usageResponse_fallsBackToSevenDayOpus() throws {
+        let data = Data("""
+        {
+          "seven_day": {"utilization": 40.0, "resets_at": "2026-01-08T00:00:00Z"},
+          "seven_day_opus": {"utilization": 25, "resets_at": 1767225600}
+        }
+        """.utf8)
+
+        let usage = try JSONDecoder().decode(UsageAPIResponse.self, from: data).toDomain()
+
+        XCTAssertEqual(usage.modelLimits, [
+            ModelUsageLimit(
+                displayName: "Opus",
+                usage: UsageLimit(utilization: 25, resetAt: Date(timeIntervalSince1970: 1_767_225_600))
+            )
+        ])
+    }
+
+    func test_usageResponse_malformedExtrasDoNotBreakCoreLimits() throws {
+        let data = Data("""
+        {
+          "seven_day": {"utilization": 40.0, "resets_at": "2026-01-08T00:00:00Z"},
+          "seven_day_opus": "unexpected",
+          "limits": {"not": "an array"}
+        }
+        """.utf8)
+
+        let usage = try JSONDecoder().decode(UsageAPIResponse.self, from: data).toDomain()
+
+        XCTAssertEqual(usage.weeklyUsage.utilization, 40)
+        XCTAssertNil(usage.modelLimits)
+    }
+
+    func test_usageResponse_withoutExtras_hasNoModelLimits() throws {
+        let data = Data(#"{"seven_day":{"utilization":40,"resets_at":"2026-01-08T00:00:00Z"},"seven_day_opus":{"utilization":null,"resets_at":null},"limits":[]}"#.utf8)
+
+        let usage = try JSONDecoder().decode(UsageAPIResponse.self, from: data).toDomain()
+
+        XCTAssertNil(usage.modelLimits)
+    }
+
+    func test_usageData_decodesOlderCacheWithoutModelLimits() throws {
+        let data = Data(#"{"weekly_usage":{"utilization":40,"reset_at":0},"last_updated":0}"#.utf8)
+
+        let usage = try JSONDecoder().decode(UsageData.self, from: data)
+
+        XCTAssertEqual(usage.weeklyUsage.utilization, 40)
+        XCTAssertNil(usage.modelLimits)
+    }
+
+    func test_usageData_roundTripsModelLimits() throws {
+        let original = UsageData(
+            sessionUsage: nil,
+            weeklyUsage: UsageLimit(utilization: 40, resetAt: Date(timeIntervalSince1970: 1_767_225_600)),
+            sonnetUsage: nil,
+            lastUpdated: Date(timeIntervalSince1970: 1_767_000_000),
+            modelLimits: [
+                ModelUsageLimit(
+                    displayName: "Fable 5",
+                    usage: UsageLimit(utilization: 3, resetAt: Date(timeIntervalSince1970: 1_767_225_600))
+                )
+            ]
+        )
+
+        let decoded = try JSONDecoder().decode(UsageData.self, from: JSONEncoder().encode(original))
+
+        XCTAssertEqual(decoded, original)
+    }
+
+    func test_claudeCodeSource_carriesModelLimitsThroughService() async throws {
+        let responseData = Data(#"{"seven_day":{"utilization":50,"resets_at":"2026-01-08T00:00:00Z"},"limits":[{"kind":"weekly_scoped","percent":7,"resets_at":1767225600,"scope":{"model":{"display_name":"Fable 5"}}}]}"#.utf8)
+        let service = try await makeService(
+            networkService: NetworkServiceStub(responseData: responseData),
+            credentials: .success(ClaudeCodeCredentials(accessToken: token, expiresAt: nil))
+        )
+
+        let usage = try await service.fetchUsage(forceRefresh: true)
+
+        XCTAssertEqual(usage.modelLimits?.map(\.displayName), ["Fable 5"])
+        XCTAssertEqual(usage.modelLimits?.first?.usage.utilization, 7)
+    }
+
     // MARK: - UsageService
 
     func test_claudeCodeSource_fetchesWithBearerTokenWithoutSessionKey() async throws {

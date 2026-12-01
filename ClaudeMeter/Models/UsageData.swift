@@ -21,11 +21,31 @@ struct UsageData: Codable, Equatable, Sendable {
     /// Timestamp of when this data was fetched
     let lastUpdated: Date
 
+    /// Per-model weekly limits (for example "Opus" or a newer model), in API order.
+    /// Only the Claude Code sign-in source reports these; nil when absent or from older caches.
+    var modelLimits: [ModelUsageLimit]? = nil
+
     enum CodingKeys: String, CodingKey {
         case sessionUsage = "session_usage"
         case weeklyUsage = "weekly_usage"
         case sonnetUsage = "sonnet_usage"
         case lastUpdated = "last_updated"
+        case modelLimits = "model_limits"
+    }
+}
+
+/// A weekly limit scoped to one model, such as "Current week (Opus)" in Claude Code's `/usage`.
+struct ModelUsageLimit: Codable, Equatable, Sendable, Identifiable {
+    /// Model name as the API displays it, e.g. "Opus"
+    let displayName: String
+
+    let usage: UsageLimit
+
+    var id: String { displayName }
+
+    enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
+        case usage
     }
 }
 
